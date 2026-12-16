@@ -1185,9 +1185,11 @@ class Session:
         if provider is not None and not isinstance(provider, str):
             raise ValueError("invalid live provider")
         spec = provider or cfg.live_provider
-        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
+        local = split_spec(spec)[0] == "local"
+        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake" and not local:
             # Live streams the microphone to its model; "voice stays on this
             # Mac" (stt = whisper-local) rules that out, so refuse in code.
+            # Local Live turns speech into text here and needs that setting.
             await self.emit(
                 "live.state",
                 on=False,
@@ -1197,15 +1199,19 @@ class Session:
             raise ValueError("live mode is off while voice stays on this Mac")
         backend = None
         try:
-            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+            extra = {"speak": speak} if local else {}
+            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms, **extra)
+            # Local Live keeps the screen with the user's own model: it finds
+            # targets and answers `check` instead of the cloud grounder and decider.
+            grounder_spec = backend.provider_spec if local else cfg.grounder
             grounder = None
-            if cfg.grounder:
+            if grounder_spec:
                 try:
-                    grounder = ProviderGrounder(cfg.grounder, cfg)
+                    grounder = ProviderGrounder(grounder_spec, cfg)
                 except Exception:
                     grounder = None
             ax = self.ax_query if "ax.query" in self.capabilities else None
-            decider = get_decider(cfg.decider, cfg)
+            decider = get_decider(f"structured:{backend.provider_spec}" if local else cfg.decider, cfg)
             elements = self.elements if self.target_app and not self.local else None
             resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
             agent = LiveAgent(self, backend, resolver, decider, speak=speak)

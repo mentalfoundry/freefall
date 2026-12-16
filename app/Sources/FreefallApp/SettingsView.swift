@@ -371,6 +371,34 @@ struct SettingsView: View {
 
     @ViewState var microphoneList: [AudioInputDevice] = []
 
+    /// Which model Live talks to: a realtime cloud model, or Local Live.
+    var liveSection: some View {
+        Section(header: FormHeader("Live mode")) {
+            Picker("Live model", selection: Binding(get: { state.liveProvider }, set: { state.setLiveProvider($0) })) {
+                Text("Gemini Live (Google)").tag(LiveProviders.appDefault)
+                if !state.localLive && state.liveProvider != LiveProviders.appDefault {
+                    Text(state.liveProvider).tag(state.liveProvider)  // a saved OpenAI Realtime choice stays listed
+                }
+                Text("On this Mac, with your model").tag(LiveProviders.local)
+            }
+            Text(state.localLive ? Self.localLiveNote : cloudLiveNote)
+                .font(T.callout).foregroundStyle(P.ink2)
+            if state.localLive && !state.voiceKeptLocal {
+                Text("Pick a speech recognition model above first: Local Live turns your speech into text on this Mac.")
+                    .font(T.callout).foregroundStyle(P.cutaway)
+            }
+        }
+    }
+
+    /// A realtime cloud model: who gets the voice and screen, as the disclosure names them.
+    var cloudLiveNote: String {
+        let vendor = String(state.liveProvider.split(separator: ":").first ?? "")
+        let company = Disclosure.company(vendor: vendor) ?? "the Live model's company"
+        return "Your voice and screen stream to \(company) while Live is on, with its key (Settings > Models)."
+    }
+
+    static let localLiveNote ="Local Live listens all the time but only answers when a sentence starts with \u{201C}Freefall\u{201D} (\u{201C}Freefall, open my downloads\u{201D}). Then keep talking normally until you go quiet for about 20 seconds; \u{201C}stop\u{201D} ends it. Your speech becomes text on this Mac; your words and the screen go to the model in Settings > Models, which answers and acts. Replies are spoken by this Mac when Speak replies is on, and it stops listening while it speaks: Esc interrupts. Slower than Gemini Live: each answer waits for your pause and for your model."
+
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
@@ -390,7 +418,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Voice stays on this Mac")
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
+                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Gemini and OpenAI Live stay off while this is on, because they stream your voice to their model; Local Live works. Set up the server once: the README section Voice that stays on your Mac.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
@@ -404,6 +432,7 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
+            liveSection
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {

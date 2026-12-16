@@ -328,11 +328,15 @@ final class AppState: ObservableObject {
         didSet {
             guard speechModel != oldValue else { return }
             defaults.set(speechModel, forKey: "speechModel")
-            if !speechModel.isEmpty && live { endLive(notify: true) }
+            // A cloud Live model streams the mic, so a speech model here ends it;
+            // Local Live needs one, so removing the last one ends that instead.
+            if live && (localLive ? !voiceKeptLocal : !speechModel.isEmpty) { endLive(notify: true) }
             brainSettingsChanged()
         }
     }
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
+    /// Local Live: speech becomes text on this Mac and the model from Settings > Models answers.
+    var localLive: Bool { LiveProviders.isLocal(liveProvider) }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
     /// "Use my ChatGPT plan": is the user's Codex CLI there and signed in (category only).
@@ -497,8 +501,17 @@ final class AppState: ObservableObject {
     /// to its model, so turning it on ends Live; then restart our brain.
     func setVoiceLocal(_ on: Bool) {
         voiceLocal = on
-        if on && live { endLive(notify: true) }
+        if live && (localLive ? !voiceKeptLocal : on) { endLive(notify: true) }
         brainSettingsChanged()
+    }
+
+    /// Settings > Voice > Live model. A running Live session ends: the next
+    /// one starts with the new model (and asks first if it names a new company).
+    func setLiveProvider(_ spec: String) {
+        let next = LiveProviders.forApp(spec)
+        guard next != liveProvider else { return }
+        if live { endLive(notify: true) }
+        liveProvider = next
     }
 
     // MARK: - What leaves the Mac
@@ -797,8 +810,9 @@ final class AppState: ObservableObject {
                 self.reconnectAttempt = 0
                 self.notify(.reconnected, state: .done)
             }
-            // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
+            // A reconnect keeps Live on, unless the voice now stays on this Mac
+            // (Local Live, which needs that, stays on).
+            if self.live && (self.localLive || (!self.voiceKeptLocal && !self.voiceStaysLocal)) {
                 s.startLive(provider: LiveProviders.forApp(self.liveProvider))
             } else if self.live {
                 self.endLive(notify: false)
@@ -928,7 +942,14 @@ final class AppState: ObservableObject {
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceKeptLocal || voiceStaysLocal {
+        // Local Live is the other way round: it needs speech recognition here.
+        if localLive {
+            if !voiceKeptLocal {
+                wantsLive = false
+                overlay.model.showError("Local Live needs speech recognition on this Mac: Settings > Voice")
+                return
+            }
+        } else if voiceKeptLocal || voiceStaysLocal {
             wantsLive = false
             overlay.model.showError("Voice stays on this Mac: Live is off")
             return

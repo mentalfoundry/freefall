@@ -79,3 +79,24 @@ import Testing
         #expect(KeyCheck.plan(provider: "Open WebUI", key: "sk-x", baseURL: "http://192.168.1.50:3000/api") == .saveUnchecked)
     }
 }
+
+/// Local Live: Live with speech-to-text on this Mac and the planner's model.
+@Suite struct LocalLiveChoiceTests {
+    @Test func localIsALiveChoiceOfItsOwn() {
+        #expect(LiveProviders.forApp("local") == "local")
+        #expect(LiveProviders.isLocal("local") && LiveProviders.isLocal("LOCAL"))
+        #expect(!LiveProviders.isLocal(LiveProviders.appDefault) && !LiveProviders.isLocal(nil))
+        #expect(!LiveProviders.isLocal("fake:fixture"))  // not an app choice: the default instead
+    }
+
+    @Test func localLiveAddsNoRealtimeCompany() {
+        let withLive = Disclosure.recipients(provider: "Open WebUI", liveProvider: "local", openAIKey: false,
+                                             localBaseURL: "http://192.168.1.50:3000/api", voiceLocal: true)
+        #expect(withLive == ["the Open WebUI server at 192.168.1.50"])
+        #expect(Disclosure.recipients(provider: "Lemonade", liveProvider: "local", openAIKey: false,
+                                      localBaseURL: nil, voiceLocal: true).isEmpty)
+        // A cloud Live model is still named.
+        #expect(Disclosure.recipients(provider: "Lemonade", liveProvider: LiveProviders.appDefault, openAIKey: false)
+            == ["Google"])
+    }
+}

@@ -52,3 +52,12 @@ import Testing
     labels = await spoken(.agent, state).map(\.label)
     #expect(labels.contains("Allow an unencrypted connection"))
 }
+
+@MainActor
+@Test func theLiveModelChoiceIsKeptAndOnlyAppChoicesAreTaken() {
+    let state = onboardingState()
+    state.setLiveProvider("local")
+    #expect(state.localLive && state.liveProvider == "local")
+    state.setLiveProvider("fake:fixture")  // not offered in the app: back to the default
+    #expect(!state.localLive && state.liveProvider == LiveProviders.appDefault)
+}

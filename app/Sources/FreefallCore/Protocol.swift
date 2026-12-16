@@ -140,7 +140,16 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 /// the offline fake stay reachable from `freefall-client` for development only.
 public enum LiveProviders {
     public static let appDefault = "gemini-live:gemini-4-live"
-    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
+    /// Local Live (src/freefall/live/local.py): speech becomes text on this
+    /// Mac, the model picked in Settings > Models answers, macOS speaks.
+    public static let local = "local"
+    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai", "local"]
+
+    /// True for Local Live: nothing goes to a realtime cloud model, and it needs
+    /// speech recognition on this Mac instead of ruling it out.
+    public static func isLocal(_ spec: String?) -> Bool {
+        forApp(spec).split(separator: ":").first.map { $0.lowercased() } == local
+    }
 
     /// `spec` when the app may use it, else the default.
     public static func forApp(_ spec: String?) -> String {

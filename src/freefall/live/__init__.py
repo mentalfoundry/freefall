@@ -37,6 +37,8 @@ LIVE_VENDORS = {
     "qwen-omni": "qwen",
     "dashscope": "qwen",
     "fake": "fake",
+    # Speech-to-text on this computer + the planner's model + macOS speech (live/local.py).
+    "local": "local",
 }
 
 
