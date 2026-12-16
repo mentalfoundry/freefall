@@ -57,6 +57,8 @@ public enum KeyCheck {
                          headers: { ["x-goog-api-key": $0] })
         case "OpenRouter": return Route(vendor: "openrouter", base: "https://openrouter.ai/api/v1", path: "/key", headers: bearer)
         case "DeepSeek": return Route(vendor: "deepseek", base: "https://api.deepseek.com", path: "/models", headers: bearer)
+        // The user's own server: the base is the address set in Settings > Models when there is one.
+        case "Open WebUI": return Route(vendor: "openwebui", base: "http://localhost:3000/api", path: "/models", headers: bearer)
         default: return nil
         }
     }

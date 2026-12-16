@@ -10,12 +10,17 @@ enum KeyCheckPhase: Equatable {
 
 /// Step 1, Agent: accounts already signed in on this Mac first ("Use
 /// ChatGPT"), then Configure manually (a key into the login Keychain,
-/// checked before it is saved, or Ollama on this Mac), then the Demo model.
+/// checked before it is saved, or a model server you run: Ollama on this
+/// Mac, Open WebUI or Lemonade on this Mac or another computer), then the
+/// Demo model.
 extension OnboardingView {
     static let manualProviders: [(value: String, title: String)] = [
         ("OpenAI", "OpenAI"), ("Anthropic", "Anthropic"), ("Gemini", "Gemini"),
         ("OpenRouter", "OpenRouter"), ("DeepSeek", "DeepSeek"), ("Local", "Ollama"),
+        ("Open WebUI", "Open WebUI"), ("Lemonade", "Lemonade"),
     ]
+    /// The servers you run, on their own row under the companies so neither row gets too wide.
+    static let ownServerProviders: Set<String> = ["Local", "Open WebUI", "Lemonade"]
 
     var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
     var hasKey: Bool { chosen.keyAccount.map { state.keyIsSaved($0) } ?? true }
@@ -37,7 +42,7 @@ extension OnboardingView {
         let model = provider == state.provider ? state.model : BrainLaunch.provider(named: provider).defaultModel
         let r = Disclosure.recipients(provider: provider, model: model, liveProvider: nil,
                                       openAIKey: state.keyIsSaved("OPENAI_API_KEY"),
-                                      localBaseURL: state.localBaseURL, voiceLocal: state.voiceStaysLocal)
+                                      localBaseURL: state.localBaseURL(for: provider), voiceLocal: state.voiceStaysLocal)
         return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
     }
 
@@ -179,12 +184,18 @@ extension OnboardingView {
                        value: showManual ? "Open" : "Closed")
             if showManual {
                 VStack(alignment: .leading, spacing: 10) {
-                    OBSegments(label: "Provider", options: Self.manualProviders,
+                    OBSegments(label: "Provider", options: Self.manualProviders.filter { !Self.ownServerProviders.contains($0.value) },
+                               selection: Binding(get: { state.provider }, set: { pick($0) }))
+                    Text("Or a model server you run:").font(.callout).foregroundStyle(OB.ink2)
+                    OBSegments(label: "Your own server", options: Self.manualProviders.filter { Self.ownServerProviders.contains($0.value) },
                                selection: Binding(get: { state.provider }, set: { pick($0) }))
                     if Self.manualProviders.contains(where: { $0.value == state.provider }) {
                         if state.provider == "Local" {
                             Text("Ollama on this Mac. No key, no cloud. Install Ollama and pull the model once; Freefall never downloads it for you.")
                                 .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                        } else if let server = chosen.server {
+                            serverRows(server)  // before the key: the key check goes to this address
+                            keyRow
                         } else {
                             keyRow
                         }
@@ -251,6 +262,34 @@ extension OnboardingView {
         }
     }
 
+    /// Where the server runs, and the opt-in for plain http:// to another computer.
+    @ViewBuilder func serverRows(_ server: BrainLaunch.Server) -> some View {
+        Text("\(chosen.name) on this Mac or another computer. Type the address you open it at in a browser, or leave it empty for \(server.defaultAddress) on this Mac.")
+            .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 10) {
+            Text("Address").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+            Group {
+                if isStatic {
+                    OBFieldLook(text: state.serverAddress.isEmpty ? server.defaultAddress : state.serverAddress,
+                                placeholder: state.serverAddress.isEmpty, mono: true).frame(width: 260)
+                } else {
+                    TextField(server.defaultAddress, text: $state.serverAddress).font(.system(.body, design: .monospaced))
+                        .textFieldStyle(.roundedBorder).frame(width: 260)
+                        .onSubmit { state.applyBrainSettings() }
+                }
+            }
+            .obControl("\(chosen.name) address", hint: "The address you open \(chosen.name) at in a browser. Empty: this Mac.")
+        }
+        if state.serverNeedsCleartext {
+            OBSwitch(title: "Allow an unencrypted connection", detail: Disclosure.cleartextServerLine,
+                     isOn: Binding(get: { state.allowCleartextServer }, set: { on in
+                         state.allowCleartextServer = on
+                         state.applyBrainSettings()
+                     }),
+                     hint: "Lets Freefall reach this http:// address on another computer without encryption")
+        }
+    }
+
     var modelRow: some View {
         HStack(spacing: 10) {
             Text("Model").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
@@ -258,12 +297,14 @@ extension OnboardingView {
                 if isStatic {
                     OBFieldLook(text: state.model, mono: true).frame(width: 220)
                 } else {
-                    TextField("Model", text: $state.model).font(.system(.body, design: .monospaced))
+                    TextField(chosen.defaultModel.isEmpty ? "model name" : "Model", text: $state.model).font(.system(.body, design: .monospaced))
                         .textFieldStyle(.roundedBorder).frame(width: 220)
                         .onSubmit { state.applyBrainSettings() }  // as in Settings: a running brain picks it up
                 }
             }
-            .obControl("Model name", hint: "The model id for \(chosen.name). The default is fine.")
+            .obControl("Model name", hint: chosen.defaultModel.isEmpty
+                ? "The name of a model \(chosen.name) serves, as it shows it. Pick one that reads images."
+                : "The model id for \(chosen.name). The default is fine.")
         }
     }
 
@@ -272,12 +313,15 @@ extension OnboardingView {
     /// the user may save it anyway.
     func checkAndSaveKey() {
         guard chosen.keyAccount != nil, keyDraft.canSave, keyCheck != .checking else { return }
-        let provider = chosen.name, key = keyDraft.value
+        let provider = chosen.name, key = keyDraft.value, ownServer = chosen.server != nil
         keyCheck = .checking
         Task { @MainActor in
-            // Where the brain will send this key: a custom base URL (a gateway) when one is set.
-            let base = KeyCheck.vendor(provider: provider).flatMap { state.brainBaseURL(vendor: $0) }
+            // Where the brain will send this key: a custom base URL (a gateway) when one is set,
+            // or for a server you run, the address above.
+            let base = ownServer ? state.localBaseURL(for: provider)
+                : KeyCheck.vendor(provider: provider).flatMap { state.brainBaseURL(vendor: $0) }
             let cleartext = ProcessInfo.processInfo.environment["FREEFALL_ALLOW_CLEARTEXT_BASE_URL"] == "1"
+                || (ownServer && state.allowCleartextServer)
             let verdict = await KeyCheck.check(provider: provider, key: key, baseURL: base, allowCleartext: cleartext,
                                                send: Self.send)
             guard state.provider == provider, keyDraft.value == key else { return }  // changed meanwhile

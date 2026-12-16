@@ -53,8 +53,9 @@ public enum Disclosure {
     /// model's company when a router forwards it), the Live model's (pass it
     /// only while Live is on), and OpenAI when its key is saved
     /// (push-to-talk speech-to-text and the safety check).
-    /// `localBaseURL`: where the Local (Ollama) model runs. Only a loopback
-    /// address keeps frames on this Mac; any other host is named.
+    /// `localBaseURL`: where the Local (Ollama) model, or the Open WebUI or
+    /// Lemonade server, runs. Only a loopback address keeps frames on this
+    /// Mac; any other host is named.
     /// `voiceLocal`: the connected brain reported that speech-to-text runs on
     /// this Mac (`session.created.voice_local`). It refuses Live, so no voice
     /// goes to the Live model's company and it is not named. OpenAI stays
@@ -64,7 +65,7 @@ public enum Disclosure {
         var out: [String] = []
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
-        if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
+        if let name = serverName(provider: provider) { add(localServer(baseURL: localBaseURL, name: name)) }
         if !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
             add(company(vendor: String(vendor)))
         }
@@ -81,12 +82,21 @@ public enum Disclosure {
         return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 
-    /// The Local model's server when it is not on this Mac ("the Ollama
-    /// server at gpu-box.lan"); nil for the default or a loopback address.
-    public static func localServer(baseURL: String?) -> String? {
+    /// The server software a provider runs on, for a provider whose model
+    /// runs on a server the user runs ("Ollama", "Open WebUI", "Lemonade");
+    /// nil for a company's API and the Demo model.
+    public static func serverName(provider: String) -> String? {
+        let p = BrainLaunch.provider(named: provider)
+        if p.vendor == "ollama" { return "Ollama" }
+        return p.server == nil ? nil : p.name
+    }
+
+    /// The model's server when it is not on this Mac ("the Ollama server at
+    /// gpu-box.lan"); nil for the default or a loopback address.
+    public static func localServer(baseURL: String?, name: String = "Ollama") -> String? {
         guard let raw = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        guard let host = URL(string: raw)?.host, !host.isEmpty else { return "the Ollama server at \(raw)" }
-        return isLoopback(host: host) ? nil : "the Ollama server at \(host)"
+        guard let host = URL(string: raw)?.host, !host.isEmpty else { return "the \(name) server at \(raw)" }
+        return isLoopback(host: host) ? nil : "the \(name) server at \(host)"
     }
 
     /// The Ollama base URL the brain the app starts will use: the
@@ -146,10 +156,10 @@ public enum Disclosure {
     static let voiceStays = "; your voice stays on this Mac"
 
     /// Who receives per-app notes: the planner only (they go into its prompt),
-    /// named as in `recipients`; for the Local model, its server when that is
-    /// not on this Mac. nil: they stay on this Mac.
+    /// named as in `recipients`; for a model on a server the user runs, that
+    /// server when it is not on this Mac. nil: they stay on this Mac.
     public static func notesRecipient(provider: String, model: String?, localBaseURL: String?) -> String? {
-        if BrainLaunch.provider(named: provider).vendor == "ollama" { return localServer(baseURL: localBaseURL) }
+        if let name = serverName(provider: provider) { return localServer(baseURL: localBaseURL, name: name) }
         return plannerName(provider: provider, model: model)
     }
 
@@ -221,6 +231,10 @@ public enum Disclosure {
     public static func newRecipientsLine(_ new: [String]) -> String? {
         new.isEmpty ? nil : "New since you last agreed: \(list(new))."
     }
+
+    /// Next to "Allow an unencrypted connection", for a server address that is
+    /// http:// to another computer (Settings > Models, onboarding).
+    public static let cleartextServerLine = "This address starts with http:// and is on another computer, so pictures of your screen, the text of your apps and your key cross your network unencrypted. Fine on a home network you trust, not on shared or public Wi-Fi. An https:// address avoids this."
 
     /// The line under it, next to the Private mode link.
     public static let privateModeHint = "Private mode sends only the windows of one app you pick."

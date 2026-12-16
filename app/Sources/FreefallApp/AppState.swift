@@ -153,6 +153,12 @@ final class AppState: ObservableObject {
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+    /// Server addresses for providers with a server the user runs (Open
+    /// WebUI, Lemonade), by brain vendor, as typed ("192.168.1.50:3000").
+    @Published var serverAddresses: [String: String] = [:] { didSet { defaults.set(serverAddresses, forKey: "serverAddresses") } }
+    /// Vendors whose http:// address to another computer the user allowed
+    /// (Settings > Models): frames and the key cross the network unencrypted.
+    @Published var cleartextServers: [String] = [] { didSet { defaults.set(cleartextServers, forKey: "cleartextServers") } }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
@@ -390,6 +396,8 @@ final class AppState: ObservableObject {
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         provider = d.string(forKey: "provider") ?? "OpenAI"
         model = d.string(forKey: "model") ?? "gpt-6-luna"
+        serverAddresses = d.dictionary(forKey: "serverAddresses") as? [String: String] ?? [:]
+        cleartextServers = d.stringArray(forKey: "cleartextServers") ?? []
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -449,7 +457,32 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+            + BrainLaunch.serverArguments(provider: provider, address: serverAddress, allowCleartext: allowCleartextServer)
+    }
+
+    /// The selected provider's server address (Open WebUI, Lemonade); "" for
+    /// the server's default on this Mac, and for providers without a server.
+    var serverAddress: String {
+        get { serverAddresses[BrainLaunch.provider(named: provider).vendor] ?? "" }
+        set { serverAddresses[BrainLaunch.provider(named: provider).vendor] = newValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// The user allowed the selected provider's http:// address to another computer.
+    var allowCleartextServer: Bool {
+        get { cleartextServers.contains(BrainLaunch.provider(named: provider).vendor) }
+        set {
+            let vendor = BrainLaunch.provider(named: provider).vendor
+            cleartextServers.removeAll { $0 == vendor }
+            if newValue { cleartextServers.append(vendor) }
+        }
+    }
+
+    /// The selected address is plain http:// to another computer (the warning and the opt-in show).
+    var serverNeedsCleartext: Bool {
+        BrainLaunch.provider(named: provider).server?.isCleartextRemote(address: serverAddress) ?? false
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -479,8 +512,17 @@ final class AppState: ObservableObject {
                               voiceLocal: voiceStaysLocal)
     }
 
-    /// Where the Local (Ollama) model runs, as the brain will read it.
-    var localBaseURL: String? { brainBaseURL(vendor: "ollama") }
+    /// Where the selected model's server runs, as the brain will read it.
+    var localBaseURL: String? { localBaseURL(for: provider) }
+
+    /// Where a provider's server runs: the address set in Settings > Models
+    /// (passed to the brain as --base-url, which wins), else the brain's
+    /// environment or config file. For Ollama, as before.
+    func localBaseURL(for name: String) -> String? {
+        let p = BrainLaunch.provider(named: name)
+        guard let server = p.server else { return brainBaseURL(vendor: "ollama") }
+        return server.brainURL(address: serverAddresses[p.vendor] ?? "") ?? brainBaseURL(vendor: p.vendor)
+    }
 
     /// A vendor's custom base URL as the brain will read it (environment, then
     /// its config file); nil for the company's own API. The onboarding key
@@ -571,9 +613,13 @@ final class AppState: ObservableObject {
                                              keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
     }
 
-    /// Plain-words check before a real run: does the picked provider have a key?
+    /// Plain-words check before a real run: does the picked provider have a
+    /// key, and, for a server the user runs, a model name?
     var missingKey: String? {
         let p = BrainLaunch.provider(named: provider)
+        if p.server != nil && model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Type the name of a model \(p.name) serves in Settings > Models."
+        }
         guard let account = p.keyAccount, !KeychainStore.has(account: account) else { return nil }
         return "\(p.name) needs a key. Paste it in Settings > Models."
     }

@@ -178,12 +178,40 @@ struct SettingsView: View {
                         state.brainSettingsChanged()
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
+                    }.labelsHidden().frame(width: 120)
+                    TextField("", text: $state.model, prompt: Text("model name")).font(T.mono)
+                        .textFieldStyle(.roundedBorder).frame(width: 130)
                         .onSubmit { state.brainSettingsChanged() }
                 }
             }
+            serverRows
             ChatGPTPlanRow(state: state)
+        }
+    }
+
+    /// Open WebUI, Lemonade: where the server runs, on this Mac or another
+    /// computer, and the opt-in for plain http:// to another computer.
+    @ViewBuilder var serverRows: some View {
+        let p = BrainLaunch.provider(named: state.provider)
+        if let server = p.server {
+            LabeledContent("Server address") {
+                TextField("", text: $state.serverAddress, prompt: Text(server.defaultAddress)).font(T.mono)
+                    .textFieldStyle(.roundedBorder).frame(width: 254)
+                    .onSubmit { state.brainSettingsChanged() }
+            }
+            Text("The address you open \(p.name) at in a browser, on this Mac or another computer. Empty: \(p.name) on this Mac at \(server.defaultAddress). Press Return to use it.")
+                .font(T.callout).foregroundStyle(P.ink2)
+            if state.serverNeedsCleartext {
+                Toggle(isOn: Binding(get: { state.allowCleartextServer }, set: { on in
+                    state.allowCleartextServer = on
+                    state.brainSettingsChanged()
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Allow an unencrypted connection")
+                        Text(Disclosure.cleartextServerLine).font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+            }
         }
     }
 

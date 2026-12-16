@@ -11,8 +11,51 @@ public enum BrainLaunch {
         public let keyAccount: String?  // Keychain account = env var name
         public let defaultModel: String
         public let keyHint: String  // where to get a key, plain words
+        /// A model server the user runs, on this Mac or another computer: the
+        /// app asks for its address (Settings > Models). nil for a company's API.
+        public var server: Server? = nil
         /// Replays a fixed script without looking at the screen: dry run only.
         public var scripted: Bool { vendor == "fake" }
+    }
+
+    /// A model server the user runs (Open WebUI, Lemonade). The user types the
+    /// address they open in a browser; the brain gets it with the API path.
+    public struct Server: Equatable, Sendable {
+        /// The server's own default on this Mac, shown when no address is set.
+        public let defaultAddress: String
+        /// Where its OpenAI-compatible API lives under the address.
+        public let apiPath: String
+
+        /// "192.168.1.50:3000" -> "http://192.168.1.50:3000/api". nil for an
+        /// empty address: the brain uses its default on this Mac.
+        public func brainURL(address: String) -> String? {
+            var a = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !a.isEmpty else { return nil }
+            if !a.contains("://") { a = "http://" + a }
+            while a.hasSuffix("/") { a.removeLast() }
+            return a.lowercased().hasSuffix(apiPath) ? a : a + apiPath
+        }
+
+        /// True when the address is plain http:// to another computer: frames
+        /// and the key would cross the network unencrypted, which the brain
+        /// refuses unless the user allows it.
+        public func isCleartextRemote(address: String) -> Bool {
+            guard let url = brainURL(address: address), let c = URLComponents(string: url),
+                  c.scheme?.lowercased() == "http", let host = c.host, !host.isEmpty else { return false }
+            return !Disclosure.isLoopback(host: host.hasSuffix(".") ? String(host.dropLast()) : host)
+        }
+    }
+
+    /// Extra `serve` arguments for a provider with a server: its address,
+    /// and the cleartext opt-in only when the address needs it and the user
+    /// allowed it. Without the opt-in the brain refuses a cleartext address
+    /// and says so (`explain`).
+    public static func serverArguments(provider name: String, address: String, allowCleartext: Bool) -> [String] {
+        let p = provider(named: name)
+        guard let server = p.server, let url = server.brainURL(address: address) else { return [] }
+        var out = ["--base-url", "\(p.vendor)=\(url)"]
+        if allowCleartext && server.isCleartextRemote(address: address) { out.append("--allow-cleartext-base-url") }
+        return out
     }
 
     /// What a change of provider, model or key does to a running setup.
@@ -52,6 +95,13 @@ public enum BrainLaunch {
                  defaultModel: "deepseek-flash", keyHint: "platform.deepseek.com/api_keys"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
                  defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
+        // No default model: each server has its own models; the user types one it serves.
+        Provider(name: "Open WebUI", vendor: "openwebui", keyAccount: "OPENWEBUI_API_KEY",
+                 defaultModel: "", keyHint: "your Open WebUI, Settings > Account > API keys",
+                 server: Server(defaultAddress: "http://localhost:3000", apiPath: "/api")),
+        Provider(name: "Lemonade", vendor: "lemonade", keyAccount: nil,
+                 defaultModel: "", keyHint: "Runs on Lemonade Server, no key needed",
+                 server: Server(defaultAddress: "http://localhost:13305", apiPath: "/v1")),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,
                  defaultModel: "default", keyHint: "Uses your own Codex CLI (codex login), no API key"),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
@@ -308,6 +358,9 @@ public enum BrainLaunch {
         }
         if t.contains("already in use") || t.contains("Address already in use") || t.contains("Errno 48") {
             return "Port \(port) is taken by another program. Quit it, or change the brain URL in Settings."
+        }
+        if t.contains("uses cleartext http://") {
+            return "Your server address uses http:// to another computer, so your screen would cross the network unencrypted. Allow it in Settings > Models, or use an https:// address."
         }
         if t.contains("must be private") {
             return "The folder ~/.freefall is shared with other users. Run: chmod 700 ~/.freefall"

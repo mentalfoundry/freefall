@@ -7,6 +7,7 @@ import asyncio
 import errno
 import json
 import os
+import re
 import sys
 import time
 from contextlib import aclosing
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__
-from .config import Config, ConfigError, load_config, split_spec
+from .config import Config, ConfigError, check_base_url, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
@@ -32,6 +33,26 @@ def _apply_key_envs(cfg: Config, pairs: list[str] | None) -> None:
         if not sep or not env:
             raise SystemExit(f"--key-env expects VENDOR=ENV_NAME, got {pair!r}")
         cfg.set_key_env(vendor.strip().lower(), env.strip())
+
+
+def _apply_base_urls(pairs: list[str] | None, allow_cleartext: bool = False) -> None:
+    """serve --base-url VENDOR=URL: FREEFALL_<VENDOR>_BASE_URL for this brain
+    (flags win over the environment). --allow-cleartext-base-url:
+    FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1. Freefall.app passes the server
+    address from Settings > Models this way, so a new address restarts its brain."""
+    if allow_cleartext:
+        os.environ["FREEFALL_ALLOW_CLEARTEXT_BASE_URL"] = "1"
+    for pair in pairs or []:
+        vendor, sep, url = pair.partition("=")
+        vendor, url = vendor.strip().lower(), url.strip().rstrip("/")
+        # Never echoes the value: it may hold a credential (check_base_url refuses those).
+        if not sep or not url or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", vendor):
+            raise SystemExit("--base-url expects VENDOR=URL, e.g. openwebui=http://192.168.1.50:3000/api")
+        try:
+            check_base_url(vendor, url)
+        except ValueError as exc:
+            raise SystemExit(f"--base-url: {exc}") from None
+        os.environ[f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL"] = url
 
 
 def _config_from_args(args) -> Config:
@@ -56,6 +77,7 @@ def _config_from_args(args) -> Config:
     if getattr(args, "exclude_app", None):
         cfg.exclude_bundle_ids = list(cfg.exclude_bundle_ids) + list(args.exclude_app)
     _apply_key_envs(cfg, getattr(args, "key_env", None))
+    _apply_base_urls(getattr(args, "base_url", None), getattr(args, "allow_cleartext_base_url", False))
     return cfg
 
 
@@ -294,6 +316,8 @@ KEY_ENV_FOR = {
 APP_ID = "ai.freefall.app"
 APP_PROVIDERS = {
     "openrouter": "openrouter",
+    "open webui": "openwebui",
+    "lemonade": "lemonade",
     "openai": "openai",
     "anthropic": "anthropic",
     "gemini": "gemini",
@@ -1365,6 +1389,17 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
+    serve.add_argument(
+        "--base-url",
+        action="append",
+        metavar="VENDOR=URL",
+        help="where VENDOR's server is, e.g. openwebui=http://192.168.1.50:3000/api (FREEFALL_<VENDOR>_BASE_URL)",
+    )
+    serve.add_argument(
+        "--allow-cleartext-base-url",
+        action="store_true",
+        help="allow http:// to another computer: screenshots and keys cross the network unencrypted",
+    )
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")
     speech.add_argument("action", choices=["install", "status", "remove"])

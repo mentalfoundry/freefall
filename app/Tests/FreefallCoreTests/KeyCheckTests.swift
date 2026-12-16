@@ -11,7 +11,9 @@ import Testing
         for p in BrainLaunch.providers where p.keyAccount != nil {
             let r = try #require(KeyCheck.request(provider: p.name, key: " sk-test \n"), "\(p.name) has no check")
             #expect(r.httpMethod == "GET")
-            #expect(r.url?.scheme == "https")
+            // A company's API is https; a server the user runs defaults to plain http on this Mac only.
+            #expect(r.url?.scheme == "https" || (p.server != nil && Disclosure.isLoopback(host: r.url?.host ?? "")),
+                    "\(p.name): key sent unencrypted off this Mac")
             #expect(r.httpBody == nil)  // no prompt, no screenshot
             #expect(!(r.url?.absoluteString.contains("sk-test") ?? true), "\(p.name): key in the URL")
             let headers = r.allHTTPHeaderFields ?? [:]

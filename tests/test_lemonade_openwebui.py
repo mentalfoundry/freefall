@@ -127,3 +127,61 @@ def test_doctor_fix_for_lemonade_not_serving():
 
 def test_lemonade_and_openwebui_are_probed_in_doctor():
     assert {"lemonade", "openwebui"} <= set(cli.LOCAL_SERVERS)
+
+
+# ---- serve --base-url / --allow-cleartext-base-url (Freefall.app's server address) ----
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    for name in ("FREEFALL_ALLOW_CLEARTEXT_BASE_URL", "FREEFALL_OPENWEBUI_BASE_URL", "FREEFALL_LEMONADE_BASE_URL"):
+        # setenv first: delenv alone records nothing for an unset name, so a
+        # value the code under test sets would outlive the test.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def test_serve_base_url_flag_points_the_provider_at_another_computer(clean_env):
+    args = cli.build_parser().parse_args(
+        [
+            "serve",
+            "--provider",
+            "openwebui:llava",
+            "--base-url",
+            "openwebui=http://192.168.1.50:3000/api/",
+            "--allow-cleartext-base-url",
+        ]
+    )
+    cfg = cli._config_from_args(args)
+    assert get_provider(cfg.provider, cfg).base_url == "http://192.168.1.50:3000/api"
+
+
+def test_serve_base_url_flag_wins_over_the_environment(clean_env, monkeypatch):
+    monkeypatch.setenv("FREEFALL_LEMONADE_BASE_URL", "http://127.0.0.1:9/v1")
+    cli._apply_base_urls(["lemonade=http://127.0.0.1:13305/v1"])
+    assert Config().base_url("lemonade") == "http://127.0.0.1:13305/v1"
+
+
+def test_serve_base_url_refuses_remote_cleartext_without_the_flag(clean_env):
+    with pytest.raises(SystemExit, match="cleartext"):
+        cli._apply_base_urls(["openwebui=http://192.168.1.50:3000/api"])
+
+
+@pytest.mark.parametrize(
+    "pair",
+    ["openwebui", "=http://127.0.0.1:3000/api", "open webui=http://127.0.0.1:3000/api", "x=", "../x=http://a/"],
+)
+def test_serve_base_url_needs_vendor_and_url(clean_env, pair):
+    with pytest.raises(SystemExit, match="VENDOR=URL"):
+        cli._apply_base_urls([pair])
+
+
+def test_serve_base_url_error_never_echoes_a_credential(clean_env):
+    with pytest.raises(SystemExit) as e:
+        cli._apply_base_urls(["openwebui=https://me:s3cret-value@laptop.lan/api"])
+    assert "s3cret" not in str(e.value)
+
+
+def test_doctor_maps_the_apps_open_webui_and_lemonade_choices():
+    assert cli.APP_PROVIDERS["open webui"] == "openwebui"
+    assert cli.APP_PROVIDERS["lemonade"] == "lemonade"
