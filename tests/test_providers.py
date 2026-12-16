@@ -291,7 +291,7 @@ def test_working_folder_config_only_adds_capture_exclusions(tmp_path, monkeypatc
 def test_base_urls_refuse_credentials_and_remote_cleartext(monkeypatch):
     monkeypatch.delenv("FREEFALL_ALLOW_CLEARTEXT_BASE_URL", raising=False)
     cfg = Config()
-    for vendor in ("openai", "ollama", "lmstudio", "vllm", "openai-compatible"):
+    for vendor in ("openai", "ollama", "lmstudio", "vllm", "openai-compatible", "lemonade", "openwebui"):
         cfg.base_url(vendor)  # every default passes
     for url in ("http://127.0.0.1:8000/v1", "http://[::1]:8000/v1", "https://api.example.com/v1/"):
         cfg.base_urls["x"] = url

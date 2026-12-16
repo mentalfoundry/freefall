@@ -14,7 +14,7 @@ ALL_OK = [
     ("Accessibility", "ok", ""),
     ("Microphone", "ok", ""),
 ]
-PORTS = {"ollama": 11434, "lmstudio": 1234, "vllm": 8000}
+PORTS = {"ollama": 11434, "lmstudio": 1234, "vllm": 8000, "lemonade": 13305}
 MODELS = {"object": "list", "data": [{"id": "m"}]}
 
 
@@ -27,6 +27,9 @@ def _clear_keys(monkeypatch):
         "GOOGLE_API_KEY",
         "OPENROUTER_API_KEY",
         "TYPESAFE_API_KEY",
+        "LEMONADE_API_KEY",
+        "OPENWEBUI_API_KEY",
+        "OPEN_WEBUI_API_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
 

@@ -71,6 +71,7 @@ def _key_vendor(spec: str) -> str | None:
         "ollama",
         "lmstudio",
         "vllm",
+        "lemonade",
         "openai-compatible",
         "whisper-local",
         "chatgpt",
@@ -240,18 +241,26 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
         httpx.AsyncClient(timeout=0.5, trust_env=False, transport=transport) as local_c,
         httpx.AsyncClient(timeout=0.5, transport=transport) as remote_c,
     ):
-        for vendor in ("ollama", "lmstudio", "vllm"):
+        for vendor in LOCAL_SERVERS:
             try:
                 url = cfg.base_url(vendor)
             except ValueError as exc:
                 out.append((vendor, f"misconfigured: {exc}"))
                 continue
             c = local_c if _is_loopback(url) else remote_c
+            # Lemonade with LEMONADE_API_KEY and Open WebUI answer /models only with the key.
+            key = cfg.api_key(vendor)
+            headers = {"authorization": f"Bearer {key}"} if key else {}
             try:
-                r = await c.get(f"{url}/models")
-                out.append((vendor, _local_server_status(r, url)))
+                r = await c.get(f"{url}/models", headers=headers)
             except Exception:
                 out.append((vendor, f"not running ({url})"))
+                continue
+            envs = cfg.key_envs.get(vendor, [])
+            if r.status_code in (401, 403) and envs and not key:
+                out.append((vendor, f"needs a key ({url}): set {envs[0]}"))
+            else:
+                out.append((vendor, _local_server_status(r, url)))
     return out
 
 
@@ -259,6 +268,8 @@ LOCAL_SERVERS = {
     "ollama": ("Ollama", "ollama serve"),
     "lmstudio": ("LM Studio", "start the server in LM Studio"),
     "vllm": ("vLLM", "vllm serve <model>"),
+    "lemonade": ("Lemonade", "start Lemonade Server"),
+    "openwebui": ("Open WebUI", "open-webui serve, or its Docker container"),
 }
 
 
@@ -274,6 +285,7 @@ KEY_ENV_FOR = {
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "vercel": "AI_GATEWAY_API_KEY",
+    "openwebui": "OPENWEBUI_API_KEY",
 }
 
 # Freefall.app: provider names in Settings -> brain vendor. Keys live in the
@@ -423,13 +435,15 @@ def doctor_fixes(
     usable = bool(key_vendors) or bool(local_up)
     if not usable and sys.platform == "win32":
         fixes.append(
-            "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
+            "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell, or start Ollama or Lemonade "
+            "(no key), or use Open WebUI with $env:OPENWEBUI_API_KEY. "
             "For an offline demo run freefall run --provider fake:demo --text hi"
         )
     elif not usable:
         fixes.append(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
-            "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
+            "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve) or "
+            "Lemonade, use Open WebUI with OPENWEBUI_API_KEY, or "
             "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
             "Using the app instead? Paste the key in Freefall.app > Settings > Models; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
@@ -634,6 +648,7 @@ def cmd_doctor(args) -> int:
         "deepseek",
         "vercel",
         "openai-compatible",
+        "openwebui",
         "typesafe",
         "deepgram",
     ):

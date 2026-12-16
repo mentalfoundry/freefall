@@ -7,7 +7,8 @@ same ones. This test runs each case through Python again, so a change to the
 grammar fails here until the fixture is regenerated (dev repo: `make
 parity-fixtures`) and the Rust parser follows. The code point sweeps depend
 on the Unicode tables, so each code point is checked when this Python gives
-it the category the fixture's Python (3.13, the brain the DMG ships) did.
+it the category the fixture's Python (3.13, the brain the DMG ships) did; an
+element table case is checked when none of its text has a changed category.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import sys
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from brain_host import as_brain_host
 
@@ -35,6 +37,27 @@ ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
 @lru_cache(maxsize=1)
 def fixture() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def changed_chars() -> frozenset[str]:
+    """Code points this Python's Unicode tables categorize differently from the
+    fixture's Python (3.13: Unicode 15.1; 3.14: 16.0 assigns some it left Cn)."""
+    f = fixture()
+    cps = [cp for a, b in f["domain"] for cp in range(a, b + 1)]
+    return frozenset(
+        chr(cp) for i, cp in enumerate(cps) if unicodedata.category(chr(cp)) != f["categories"][2 * i : 2 * i + 2]
+    )
+
+
+def _refuses_uppercase_ipvfuture() -> bool:
+    """urllib.parse before the fix on the 3.13 and 3.14 branches (3.14.6 still
+    has it) reads only a lowercase v as an IPvFuture host: [V1.x] is refused."""
+    try:
+        urlsplit("https://[V1.x]/")
+    except ValueError:
+        return True
+    return False
 
 
 def elements_of(e):
@@ -147,13 +170,18 @@ def test_code_point_sweeps_are_unchanged(monkeypatch):
     assert len(checked) > 0.95 * len(cps), "this Python reads too many code points differently"
     assert len(f["sweeps"]) >= 34
     t = elements_of(SAMPLE)
+    old_ipvfuture = _refuses_uppercase_ipvfuture()
     for s in f["sweeps"]:
         w = s["width"]
         # urllib.parse changed within 3.13 (open links): only the generator's
         # Python reads the link templates as the fixture does.
         if _link_template(s["template"]) and sys.version_info < (3, 13, 15):
             continue
+        # The code point opens a bracketed host: "V" there makes an IPvFuture host.
+        ipvfuture = "://[{}" in s["template"]
         for i, cp in checked:
+            if ipvfuture and old_ipvfuture and chr(cp) == "V":
+                continue
             idx = 0
             for d in s["code"][i * w : (i + 1) * w]:
                 idx = idx * 64 + ALPHABET.index(d)
@@ -190,7 +218,12 @@ def test_element_tables_and_stores_are_the_same():
 
     act = fixture()["act"]
     assert len(act["ax"]) >= 30
-    for case in act["ax"]:
+    # Element text is cleaned by Unicode category: a case holding a code point
+    # this Python categorizes differently cannot match the fixture.
+    changed = changed_chars()
+    ax = [case for case in act["ax"] if not changed.intersection(json.dumps(case["in"], ensure_ascii=False))]
+    assert len(ax) > 0.95 * len(act["ax"]), "this Python reads too many element cases differently"
+    for case in ax:
         try:
             got = _table_out(parse_table(case["in"]["d"]))
         except ValueError as e:
