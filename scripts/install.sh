@@ -58,8 +58,10 @@ pick_python() {
 if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
   rm -rf "$VENV"
   if [ -n "$UV" ]; then
-    # On-device speech has no wheels for 3.14 yet: prefer 3.12 or 3.13 if one is here.
+    # On-device speech has no wheels for 3.14 yet: prefer 3.12 or 3.13, one
+    # already here first, else one uv downloads, and only then any newer one.
     "$UV" venv --quiet --no-python-downloads --python ">=3.12,<3.14" "$VENV" 2>/dev/null \
+      || "$UV" venv --quiet --python ">=3.12,<3.14" "$VENV" 2>/dev/null \
       || "$UV" venv --quiet --python ">=3.11" "$VENV"
   else
     PY="$(pick_python)" || fail "Python 3.11 or newer is missing. Install uv (https://docs.astral.sh/uv/) or Python from python.org or Homebrew (brew install python)."
