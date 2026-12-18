@@ -24,6 +24,7 @@ struct SettingsView: View {
     @ViewState var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
+    @ViewState var reportNote: String?
     @ViewState var noteApp = ""
     @ViewState var noteText = ""
     /// The app whose notes Remove is about to delete (asks first).
@@ -125,7 +126,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.confirmRisky) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Everything else runs without asking. Off: Freefall never asks.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("Off: Freefall asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Stepper(value: $state.countdown, in: 1...10) {
@@ -174,7 +175,7 @@ struct SettingsView: View {
                 HStack {
                     Picker("", selection: Binding(get: { state.provider }, set: { name in
                         state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
+                        state.model = ModelChoice.preselectedModel(provider: name)
                         state.brainSettingsChanged()
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
@@ -184,6 +185,7 @@ struct SettingsView: View {
                         .onSubmit { state.brainSettingsChanged() }
                 }
             }
+            ModelPicksNote(provider: state.provider, model: state.model)
             serverRows
             ChatGPTPlanRow(state: state)
         }
@@ -300,11 +302,18 @@ struct SettingsView: View {
             memorySection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
-                permissionRow("Screen Recording", CGPreflightScreenCaptureAccess()) {
+                let granted = state.currentPermissions()
+                permissionRow("Screen Recording", granted.screenRecordingWorks) {
                     PermissionsModel.open("Privacy_ScreenCapture")
                 }
-                permissionRow("Accessibility", AXIsProcessTrusted()) {
+                permissionRow(ControlPermission.name(), granted.accessibility) {
                     PermissionsModel.open("Privacy_Accessibility")
+                }
+                if let note = ControlPermission.note() {
+                    Text(note).font(T.callout).foregroundStyle(P.ink2)
+                }
+                if let stale = InputReadiness.staleGrantNote(granted) {
+                    Text(stale).font(T.callout).foregroundStyle(P.ink2)
                 }
                 permissionRow("Microphone", mic.status == .authorized,
                               button: mic.status == .notDetermined ? "Allow" : "Open") {
@@ -376,7 +385,8 @@ struct SettingsView: View {
         Section(header: FormHeader("Live mode")) {
             Picker("Live model", selection: Binding(get: { state.liveProvider }, set: { state.setLiveProvider($0) })) {
                 Text("Gemini Live (Google)").tag(LiveProviders.appDefault)
-                if !state.localLive && state.liveProvider != LiveProviders.appDefault {
+                Text("Gemini Live full-duplex (Google): talk over it").tag(Self.duplexLive)
+                if !state.localLive && state.liveProvider != LiveProviders.appDefault && state.liveProvider != Self.duplexLive {
                     Text(state.liveProvider).tag(state.liveProvider)  // a saved OpenAI Realtime choice stays listed
                 }
                 Text("On this Mac, with your model").tag(LiveProviders.local)
@@ -397,7 +407,10 @@ struct SettingsView: View {
         return "Your voice and screen stream to \(company) while Live is on, with its key (Settings > Models)."
     }
 
-    static let localLiveNote ="Local Live listens all the time but only answers when a sentence starts with \u{201C}Freefall\u{201D} (\u{201C}Freefall, open my downloads\u{201D}). Then keep talking normally until you go quiet for about 20 seconds; \u{201C}stop\u{201D} ends it. Your speech becomes text on this Mac; your words and the screen go to the model in Settings > Models, which answers and acts. Replies are spoken by this Mac when Speak replies is on, and it stops listening while it speaks: Esc interrupts. Slower than Gemini Live: each answer waits for your pause and for your model."
+    /// The opt-in full-duplex Gemini model (src/freefall/live/__init__.py FALLBACKS).
+    static let duplexLive = "gemini-duplex:gemini-live-duplex-1"
+
+    static let localLiveNote = "Local Live listens all the time but only answers when a sentence starts with \u{201C}Freefall\u{201D} (\u{201C}Freefall, open my downloads\u{201D}). Then keep talking normally until you go quiet for about 20 seconds; \u{201C}stop\u{201D} ends it. Your speech becomes text on this Mac; your words and the screen go to the model in Settings > Models, which answers and acts. Replies are spoken by this Mac when Speak replies is on, and it stops listening while it speaks: Esc interrupts. Slower than Gemini Live: each answer waits for your pause and for your model."
 
     var voice: some View {
         Form {
@@ -420,6 +433,11 @@ struct SettingsView: View {
                         Text("Voice stays on this Mac")
                         Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Gemini and OpenAI Live stay off while this is on, because they stream your voice to their model; Local Live works. Set up the server once: the README section Voice that stays on your Mac.")
                             .font(T.callout).foregroundStyle(P.ink2)
+                        if let m = LocalSpeechModel.named(state.speechModel) {
+                            // The model wins over this switch, so off here does not mean Live can start.
+                            Text("\(m.name) is picked below, in Speech recognition. Live mode stays off while it is, even with this switch off.")
+                                .font(T.callout).foregroundStyle(P.ink2)
+                        }
                     }
                 }
                 Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
@@ -602,6 +620,13 @@ struct SettingsView: View {
                         Text("Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
+            }
+            Section(header: FormHeader("Something not working?")) {
+                HStack {
+                    Button("Copy a report") { reportNote = state.pasteboard.write(state.diagnosticReport()) ? "Copied" : "Could not copy" }
+                    if let reportNote { Text(reportNote).font(T.caption).foregroundStyle(P.ink2) }
+                }
+                Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }

@@ -20,7 +20,7 @@ from freefall.safety.gate import SafetyGate
 from freefall.server import Hub
 from freefall.server.session import HEADER
 from brain_host import as_brain_host
-from ws_test_server import socket_dir, ws_connection
+from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 
 # ------------------------------------------------------------------ grammar
@@ -314,7 +314,7 @@ async def client(mode="dry-run", **cfg):
     # A real provider and decider spec with no key set: instant commands must
     # not need either.
     config = Config(**{"provider": "openai:gpt-6-luna", "decider": "openai:gpt-6-luna", "stt": "fake:search", **cfg})
-    hub = Hub(config)
+    hub = Hub(config, owner_token=APP_OWNER_TOKEN)  # the app that started the brain
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
             await send(
@@ -323,6 +323,7 @@ async def client(mode="dry-run", **cfg):
                 mode=mode,
                 modes=["dry-run", "background", "drive"],
                 drive_consent=True,
+                **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[100, 50])],
             )
             await until(ws, "computer.label.updated", label="Listening")
@@ -508,3 +509,38 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
 
     asyncio.run(run())
     assert built == ["openai:gpt-6-luna", "openai:gpt-6-luna"]
+
+
+@pytest.mark.parametrize(
+    "request_text, expected_line, refusal, expected_err",
+    [
+        ("open Nonexistent App", 'open "Nonexistent"', "open_not_found", "no app or folder"),
+        ("open example.com", 'open "https://example.com"', "open_not_found", "no app or folder"),
+        # Public #923 with the lead's rule: an app name with a spoken full
+        # stop stays an app, and a host keeps its https link.
+        ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
+        ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
+        ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
+    ],
+)
+def test_open_refusals_stay_instant_and_never_call_planner(
+    monkeypatch, request_text, expected_line, refusal, expected_err
+):
+    as_brain_host(monkeypatch, "macos")
+    net = NoNetwork(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("background", decider="fake") as (ws, s):
+            await send(ws, "input.text.append", text=request_text)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == expected_line
+            await ack(ws, c, ok=False, error=refusal)
+            err = await until(ws, "error", code="instant")
+            assert expected_err in err["message"]
+            await until(ws, "computer.label.updated", label="Listening")
+            await asyncio.wait_for(s.job, 3)
+            assert s.stopped
+
+    asyncio.run(run())
+    assert net.calls == []
