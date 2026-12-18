@@ -385,13 +385,17 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
             except Exception:
                 out.append((vendor, f"not running ({url})"))
                 continue
-            envs = cfg.key_envs.get(vendor, [])
+            envs = cfg.key_envs.get(vendor, []) if vendor in KEYED_SERVERS else []
             if r.status_code in (401, 403) and envs and not key:
                 out.append((vendor, f"needs a key ({url}): set {envs[0]}"))
             else:
                 out.append((vendor, _local_server_status(r, url)))
     return out
 
+
+# Servers whose own key is the usual cause of a refusal: doctor names that
+# key. Stock Ollama needs none, so its 401 stays a plain status (a gateway).
+KEYED_SERVERS = frozenset({"openwebui", "lemonade"})
 
 LOCAL_SERVERS = {
     "ollama": ("Ollama", "ollama serve"),

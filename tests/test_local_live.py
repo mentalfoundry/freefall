@@ -390,6 +390,7 @@ def test_session_starts_local_live_while_the_voice_stays_on_this_mac(monkeypatch
 def test_other_live_models_stay_refused_while_the_voice_stays_on_this_mac():
     async def run():
         s, _ = local_session()
+        s.owner = True  # the app that started the brain: its Live choice passes the allowlist
         s.cfg.stt = "whisper-local"
         with pytest.raises(ValueError, match="voice stays on this Mac"):
             await s.live_start(provider="gemini-live:gemini-4-live")

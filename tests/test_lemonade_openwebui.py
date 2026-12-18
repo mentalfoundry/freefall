@@ -185,3 +185,30 @@ def test_serve_base_url_error_never_echoes_a_credential(clean_env):
 def test_doctor_maps_the_apps_open_webui_and_lemonade_choices():
     assert cli.APP_PROVIDERS["open webui"] == "openwebui"
     assert cli.APP_PROVIDERS["lemonade"] == "lemonade"
+
+
+# ---- the brain's allowlist (safety/egress.py): local only on this computer ----
+
+
+def test_lemonade_and_openwebui_on_this_computer_count_as_local(clean_env, monkeypatch):
+    from freefall.safety import egress
+
+    cfg = Config()
+    assert egress.is_local("provider", "lemonade:m", cfg)
+    assert egress.is_local("provider", "openwebui:m", cfg)
+    monkeypatch.setenv("FREEFALL_ALLOW_CLEARTEXT_BASE_URL", "1")
+    monkeypatch.setenv("FREEFALL_OPENWEBUI_BASE_URL", "http://192.168.1.50:3000/api")
+    assert not egress.is_local("provider", "openwebui:m", cfg)  # another computer: named, not local
+
+
+def test_local_live_is_local_only_when_its_model_is(clean_env, monkeypatch):
+    from freefall.safety import egress
+
+    cfg = Config(provider="openwebui:llava")
+    assert egress.is_local("live provider", "local", cfg)
+    assert egress.is_local("live provider", "local:lemonade:m", cfg)
+    assert not egress.is_local("live provider", "local:openrouter:x/y", cfg)
+    assert not egress.is_local("live provider", "local:local", cfg)
+    monkeypatch.setenv("FREEFALL_ALLOW_CLEARTEXT_BASE_URL", "1")
+    monkeypatch.setenv("FREEFALL_OPENWEBUI_BASE_URL", "http://192.168.1.50:3000/api")
+    assert not egress.is_local("live provider", "local", cfg)
